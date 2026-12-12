@@ -9,10 +9,29 @@ namespace ob {
 int version() { return 1; } 
 
 void OrderBook::add(const Order& o){
+    if(index.count(o.id) == 1 || o.qty == 0 || o.price <= 0) {
+        std::cout << "Your command was not added"; 
+        return;
+    }
+    
     switch(o.side){
         case Side::Buy : {
-            if (asks.empty()){
-                bids[o.price].emplace_back(o.id, o.qty);
+            if (asks.empty()){                
+                auto bids_pair = bids.try_emplace(o.price);              // bids_pair = <iterator, bool>
+                auto bid_it = bids_pair.first;                // bid_it = iterators στο node(o.price)
+
+                bid_it->second.emplace_back(o.id, o.qty);               // add to RestingOrderList at the end
+                auto end_it = bid_it->second.end();
+                auto list_it = std::prev(end_it);             // list_it 
+                auto ask_it = AskBook::iterator{};            // ask_it = ask_it_null  
+
+                Locator loc;
+                loc.side = Side::Buy;
+                loc.list_it = list_it; 
+                loc.bid_it = bid_it; 
+                loc.ask_it = ask_it; 
+
+                index[o.id] = loc;
                 return; 
             }
 
@@ -22,28 +41,66 @@ void OrderBook::add(const Order& o){
                 auto first_ask = asks.begin();
                 int64_t ask_price = first_ask->first;
                 if (ask_price > o.price){
-                    bids[o.price].emplace_back(o.id, remaining_buy_qty);
+                    auto pair = bids.try_emplace(o.price);                  //  pair =  <iterator, bool>  
+                    auto bid_it =  pair.first;                          // bid_it 
+                    bid_it->second.emplace_back(o.id, remaining_buy_qty);
+                    
+                    auto ask_it = AskBook::iterator{};                  // ask_it 
+
+                    auto end_it = bid_it->second.end(); 
+                    auto list_it = std::prev(end_it);            // list_it
+                    
+                    Locator loc;
+                    loc.ask_it = ask_it;
+                    loc.bid_it = bid_it;
+                    loc.side = Side::Buy;
+                    loc.list_it = list_it;
+                    index[o.id] = loc;
+
                     return;
                 }
                 
                 std::list<RestingOrder>& RestingOrderList = first_ask->second; 
                 for (auto ask = RestingOrderList.begin() ; ask != RestingOrderList.end() && remaining_buy_qty > 0 ;){
-                    uint32_t fill = std::min(remaining_buy_qty,(*ask).qty);
-                    (*ask).qty -= fill;
+                    uint32_t fill = std::min(remaining_buy_qty,ask->qty);
+                    ask->qty -= fill;
                     remaining_buy_qty -= fill;
                     
-                    if ((*ask).qty == 0){
+                    if (ask->qty == 0){
+                        uint64_t id = ask->id;
+                        std::cout << "ID : " << id << "\n";
+                        index.erase(id);
                         ask = RestingOrderList.erase(ask);
                     }
                     else
                         ask++; 
                 }            
-                if (RestingOrderList.empty())
+                if (RestingOrderList.empty()){
                     asks.erase(first_ask);
+                }
             }
 
-            if (remaining_buy_qty > 0)
-                bids[o.price].emplace_back(o.id,remaining_buy_qty);
+
+            if (remaining_buy_qty > 0){                
+            
+                auto pair = bids.try_emplace(o.price);
+               
+                auto bid_it = pair.first;
+                bid_it->second.emplace_back(o.id,remaining_buy_qty);
+                
+                auto ask_it = AskBook::iterator{};
+
+                auto end_it = bid_it->second.end();
+                auto list_it = std::prev(end_it);
+
+                Locator loc;
+                loc.ask_it = ask_it;
+                loc.bid_it = bid_it;
+                loc.side = Side::Buy;
+                loc.list_it = list_it;
+                index[o.id] = loc;
+            }
+            
             break;
         }
 
@@ -52,7 +109,23 @@ void OrderBook::add(const Order& o){
             while(!bids.empty() && remaining_sell_qty > 0 ){
                 auto best_bid_it = bids.begin();
                 if (o.price > best_bid_it->first){
-                    asks[o.price].emplace_back(o.id,remaining_sell_qty);
+                    auto ask_pair = asks.try_emplace(o.price);     // ask_pair = [iterator, bool]
+                    auto ask_it = ask_pair.first;
+                    ask_it->second.emplace_back(o.id,remaining_sell_qty);   // ask_it 
+                 
+                    auto bid_it = BidBook::iterator{};                      // bid_it 
+
+                    auto end_it = ask_it->second.end();
+                    auto list_it = std::prev(end_it);                       // list_it
+
+                    Locator loc;
+                    loc.ask_it = ask_it;
+                    loc.bid_it = bid_it;
+                    loc.list_it = list_it;
+                    loc.side = Side::Sell;
+
+                    index[o.id] = loc;
+
                     return;
                 }
 
@@ -63,7 +136,13 @@ void OrderBook::add(const Order& o){
                     bid->qty -= fill;
 
                     if (bid->qty == 0){
+                        
+                        uint64_t id = bid->id;
+                        std::cout << "ID : " << id << "\n"; 
+                        index.erase(id);
+                        
                         bid = RestingOrderList.erase(bid);
+
                     }
                     else 
                         bid++;
@@ -73,7 +152,21 @@ void OrderBook::add(const Order& o){
                 }
             } 
             if (remaining_sell_qty > 0){
-                asks[o.price].emplace_back(o.id, remaining_sell_qty);
+                auto ask_pair = asks.try_emplace(o.price);
+               
+                auto ask_it = ask_pair.first;
+                ask_it->second.emplace_back(o.id,remaining_sell_qty);
+                
+                auto bid_it = BidBook::iterator{};
+                auto end_it = ask_it->second.end();
+                auto list_it = std::prev(end_it);
+
+                Locator loc;
+                loc.ask_it = ask_it;
+                loc.bid_it = bid_it;
+                loc.side = Side::Sell;
+                loc.list_it = list_it;
+                index[o.id] = loc;
             }
             break;
         }
@@ -103,6 +196,8 @@ void OrderBook::printAsks() const{
     std::cout << "\n";
 }
 
+
+    
 std::optional<int64_t> OrderBook::best_bid() const{
     // bids = [price, list]
 

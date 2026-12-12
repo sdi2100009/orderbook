@@ -4,6 +4,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <unordered_map>
 
 namespace ob {
 
@@ -14,9 +15,7 @@ enum class Side : uint8_t { Buy, Sell };
 struct Order {
     uint64_t id;      
     int64_t  price;   // σε ticks, ποτέ double
-    
     uint32_t qty;     // μεγεθος , ποσες μετοχες
-    
     Side     side;    // bid or ask.
 };
 int version();
@@ -29,12 +28,25 @@ struct RestingOrder{
 };
 
 
+using BidBook = std::map<int64_t, std::list<RestingOrder>, std::greater<int64_t>>;
+using AskBook = std::map<int64_t, std::list<RestingOrder>, std::less<int64_t>>;
 
-// Bids : ordered hashmap of prices. Every price -> contains a list of   RestingOrders = (id,qty)
-// Asks : ordered hashmap of prices. Every price -> contains a list of   RestingOrders = (id,qty)
+// Side, iterator_map, iterator_list
+struct Locator{
+    Side side;
+    BidBook::iterator bid_it;    
+    AskBook::iterator ask_it;    
+    std::list<RestingOrder>::iterator list_it;
+};
+
+// Bids : ordered map (red black tree) of prices. Every price -> contains a list of   RestingOrders = (id,qty)
+// Asks : ordered map (red black tree) of prices. Every price -> contains a list of   RestingOrders = (id,qty)
+// HashMap: unorderd map (hashmap) of [id -> {bid_it,ask_it,list_it}]
 class OrderBook{
-    std::map <int64_t,  std::list<RestingOrder>,  std::greater<int64_t> > bids;
-    std::map <int64_t,  std::list<RestingOrder>,  std::less<int64_t> > asks;
+    BidBook bids;
+    AskBook asks;
+    std::unordered_map<uint64_t, Locator> index;
+
 public:
     void add(const Order& o);
     void printBids() const;
