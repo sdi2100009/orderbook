@@ -4,6 +4,7 @@
 
 using ob::OrderBook;
 using ob::Side;
+using ob::OpResult;   // προσάρμοσε αν το enum είναι αλλού (π.χ. OrderBook::OpResult)
 
 int main() {
     // ---------- Άδειο βιβλίο ----------
@@ -183,6 +184,144 @@ int main() {
         assert(book.best_bid() == 100);
         assert(book.best_ask() == 101);
         assert(*book.best_bid() < *book.best_ask());
+    }
+
+    // ================= CANCEL =================
+    // Σημ.: το cancel ΔΕΝ μπαίνει μέσα στο assert(). Με -DNDEBUG (Release)
+    // το assert σβήνεται ολόκληρο, άρα θα χανόταν και η κλήση.
+
+    // C1. Cancel της μόνης εντολής -> το level εξαφανίζεται
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.cancel(1);
+        assert(r == OpResult::Ok);
+        assert(!book.best_bid());
+        assert(book.level_qty(Side::Buy, 105) == 0);
+    }
+
+    // C2. Cancel του best level -> το best πάει στο επόμενο
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        book.add({2, 104, 10, Side::Buy});
+        auto r = book.cancel(1);
+        assert(r == OpResult::Ok);
+        assert(book.best_bid() == 104);
+    }
+
+    // C3. Cancel της πρώτης στη σειρά -> η επόμενη γίνεται front
+    {
+        OrderBook book;
+        book.add({1, 105, 5, Side::Sell});
+        book.add({2, 105, 7, Side::Sell});
+        auto r = book.cancel(1);
+        assert(r == OpResult::Ok);
+        assert(book.best_ask() == 105);
+        assert(book.front_id(Side::Sell, 105) == 2u);
+        assert(book.level_qty(Side::Sell, 105) == 7);
+    }
+
+    // C4. Cancel από τη μέση -> η FIFO των υπολοίπων μένει ίδια
+    {
+        OrderBook book;
+        book.add({1, 105, 5, Side::Sell});
+        book.add({2, 105, 5, Side::Sell});
+        book.add({3, 105, 5, Side::Sell});
+        auto r = book.cancel(2);
+        assert(r == OpResult::Ok);
+        assert(book.level_qty(Side::Sell, 105) == 10);
+        assert(book.front_id(Side::Sell, 105) == 1u);
+        book.add({4, 105, 5, Side::Buy});        // τρώει την 1
+        assert(book.front_id(Side::Sell, 105) == 3u);   // η 3, όχι η 2
+    }
+
+    // C5. Cancel ask δεν αγγίζει τα bids (το copy-paste bug)
+    {
+        OrderBook book;
+        book.add({1, 99, 10, Side::Buy});
+        book.add({2, 101, 10, Side::Sell});
+        auto r = book.cancel(2);
+        assert(r == OpResult::Ok);
+        assert(!book.best_ask());
+        assert(book.best_bid() == 99);
+        assert(book.level_qty(Side::Buy, 99) == 10);
+    }
+
+    // C6. Άγνωστο id -> UnknownId, το βιβλίο δεν αλλάζει
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.cancel(42);
+        assert(r == OpResult::UnknownId);
+        assert(book.best_bid() == 105);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // C7. Διπλό cancel -> το δεύτερο είναι UnknownId (index καθαρίστηκε)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r1 = book.cancel(1);
+        auto r2 = book.cancel(1);
+        assert(r1 == OpResult::Ok);
+        assert(r2 == OpResult::UnknownId);
+        assert(!book.best_bid());
+    }
+
+    // C8. Cancel resting εντολής που ΓΕΜΙΣΕ από matching -> UnknownId
+    //     (ελέγχει ότι το matching σβήνει από το index)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 10, Side::Buy});       // full fill, η 1 φεύγει
+        auto r = book.cancel(1);
+        assert(r == OpResult::UnknownId);
+        assert(!book.best_ask());
+        assert(!book.best_bid());
+    }
+
+    // C9. Cancel εισερχόμενης που γέμισε ολόκληρη -> δεν μπήκε ποτέ στο index
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 4, Side::Buy});        // η 2 γεμίζει ολόκληρη
+        auto r = book.cancel(2);
+        assert(r == OpResult::UnknownId);
+        assert(book.level_qty(Side::Sell, 105) == 6);
+    }
+
+    // C10. Cancel resting εντολής που γέμισε ΜΕΡΙΚΩΣ -> Ok, φεύγει το υπόλοιπο
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 4, Side::Buy});        // μένουν 6 στην 1
+        auto r = book.cancel(1);
+        assert(r == OpResult::Ok);
+        assert(!book.best_ask());
+    }
+
+    // C11. Cancel εισερχόμενης που γέμισε μερικώς και ΕΜΕΙΝΕ στο βιβλίο
+    {
+        OrderBook book;
+        book.add({1, 105, 4, Side::Sell});
+        book.add({2, 105, 10, Side::Buy});       // μένουν 6 bid @105
+        auto r = book.cancel(2);
+        assert(r == OpResult::Ok);
+        assert(!book.best_bid());
+        assert(!book.best_ask());
+    }
+
+    // C12. Μετά από cancel, το βιβλίο κάνει κανονικά matching
+    {
+        OrderBook book;
+        book.add({1, 105, 5, Side::Sell});
+        book.add({2, 106, 5, Side::Sell});
+        auto r = book.cancel(1);
+        assert(r == OpResult::Ok);
+        book.add({3, 106, 5, Side::Buy});        // πρέπει να χτυπήσει την 2 @106
+        assert(!book.best_ask());
+        assert(!book.best_bid());
     }
 
     std::cout << "ALL TESTS PASSED\n";

@@ -3,6 +3,7 @@
 #include "orderbook/order_book.hpp"
 #include <optional>
 
+
 // Everything is found inside namespace ob 
 namespace ob { 
 
@@ -68,7 +69,7 @@ void OrderBook::add(const Order& o){
                     
                     if (ask->qty == 0){
                         uint64_t id = ask->id;
-                        std::cout << "ID : " << id << "\n";
+                        //std::cout << "ID : " << id << "\n";
                         index.erase(id);
                         ask = RestingOrderList.erase(ask);
                     }
@@ -138,7 +139,7 @@ void OrderBook::add(const Order& o){
                     if (bid->qty == 0){
                         
                         uint64_t id = bid->id;
-                        std::cout << "ID : " << id << "\n"; 
+                        //std::cout << "ID : " << id << "\n"; 
                         index.erase(id);
                         
                         bid = RestingOrderList.erase(bid);
@@ -172,6 +173,41 @@ void OrderBook::add(const Order& o){
         }
     }
 }
+
+
+OpResult OrderBook::cancel(int id){
+    auto it = index.find(id);
+    if (it == index.end()) return OpResult::UnknownId;
+
+    auto& loc = it->second;
+
+    switch (loc.side){
+        case Side::Buy: {
+            auto bid_it = loc.bid_it;
+            auto& list = bid_it->second;      
+            list.erase(loc.list_it);
+
+            if (list.empty())
+                bids.erase(bid_it);    
+            break;    
+        }
+
+        case Side::Sell: {
+            auto ask_it = loc.ask_it;
+            auto& list = ask_it->second;      
+            list.erase(loc.list_it);
+
+            if (list.empty())
+                asks.erase(ask_it);
+            break;
+        }
+    }
+
+    index.erase(it);
+
+    return OpResult::Ok;
+}
+
 
 void OrderBook::printBids() const{
         std::cout << "\n--- BIDS ---\n";

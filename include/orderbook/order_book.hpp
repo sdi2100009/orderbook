@@ -6,6 +6,7 @@
 #include <optional>
 #include <unordered_map>
 
+
 namespace ob {
 
 // Memory: 1 byte
@@ -39,6 +40,14 @@ struct Locator{
     std::list<RestingOrder>::iterator list_it;
 };
 
+
+enum class OpResult : std::uint8_t {
+    Ok,
+    UnknownId,
+    DuplicateId,
+    InvalidQty,
+};
+
 // Bids : ordered map (red black tree) of prices. Every price -> contains a list of   RestingOrders = (id,qty)
 // Asks : ordered map (red black tree) of prices. Every price -> contains a list of   RestingOrders = (id,qty)
 // HashMap: unorderd map (hashmap) of [id -> {bid_it,ask_it,list_it}]
@@ -49,12 +58,14 @@ class OrderBook{
 
 public:
     void add(const Order& o);
+    [[nodiscard]] OpResult cancel(int id);
     void printBids() const;
     void printAsks() const;
     std::optional<int64_t> best_bid() const;
     std::optional<int64_t> best_ask() const;
     uint64_t level_qty(Side side, int64_t price) const;
     std::optional<uint64_t> front_id(Side side, int64_t price) const;
+
 };
 
 }
