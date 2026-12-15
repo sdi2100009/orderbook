@@ -324,6 +324,93 @@ int main() {
         assert(!book.best_bid());
     }
 
+    // ================= REDUCE =================
+
+    // R1. Μερικό reduce: μειώνεται η ποσότητα, η θέση μένει ίδια
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 5, Side::Sell});
+        auto r = book.reduce(1, 4);
+        assert(r == OpResult::Ok);
+        assert(book.level_qty(Side::Sell, 105) == 11);
+        assert(book.front_id(Side::Sell, 105) == 1u);
+    }
+
+    // R2. Η μειωμένη εντολή εκτελείται ΠΡΩΤΗ (κράτησε την προτεραιότητα)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 5, Side::Sell});
+        auto r = book.reduce(1, 4);              // η 1 μένει με 6
+        assert(r == OpResult::Ok);
+        book.add({3, 105, 7, Side::Buy});        // 6 από την 1, 1 από τη 2
+        assert(book.front_id(Side::Sell, 105) == 2u);
+        assert(book.level_qty(Side::Sell, 105) == 4);
+    }
+
+    // R3. Reduce ακριβώς στο μέγεθος -> φεύγει η εντολή και το level
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.reduce(1, 10);
+        assert(r == OpResult::Ok);
+        assert(!book.best_bid());
+        auto r2 = book.cancel(1);
+        assert(r2 == OpResult::UnknownId);       // βγήκε και από το index
+    }
+
+    // R4. Το ίδιο για Sell (πιάνει τα bugs του switch / fallthrough)
+    {
+        OrderBook book;
+        book.add({1, 99, 10, Side::Buy});
+        book.add({2, 101, 10, Side::Sell});
+        auto r = book.reduce(2, 10);
+        assert(r == OpResult::Ok);
+        assert(!book.best_ask());
+        assert(book.best_bid() == 99);
+        assert(book.level_qty(Side::Buy, 99) == 10);
+    }
+
+    // R5. Reduce μεγαλύτερο από την ποσότητα -> InvalidQty, τίποτα δεν αλλάζει
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.reduce(1, 15);
+        assert(r == OpResult::InvalidQty);
+        assert(book.level_qty(Side::Buy, 105) == 10);   // όχι 4294967291
+    }
+
+    // R6. qty == 0 -> InvalidQty
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.reduce(1, 0);
+        assert(r == OpResult::InvalidQty);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // R7. Άγνωστο id -> UnknownId
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.reduce(42, 3);
+        assert(r == OpResult::UnknownId);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // R8. Reduce και μετά cancel της ίδιας -> Ok, το level φεύγει
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        auto r1 = book.reduce(1, 3);
+        auto r2 = book.cancel(1);
+        assert(r1 == OpResult::Ok);
+        assert(r2 == OpResult::Ok);
+        assert(!book.best_ask());
+    }
+
+
     std::cout << "ALL TESTS PASSED\n";
     return 0;
 }

@@ -46,6 +46,7 @@ enum class OpResult : std::uint8_t {
     UnknownId,
     DuplicateId,
     InvalidQty,
+    InvalidPrice,
 };
 
 // Bids : ordered map (red black tree) of prices. Every price -> contains a list of   RestingOrders = (id,qty)
@@ -57,8 +58,9 @@ class OrderBook{
     std::unordered_map<uint64_t, Locator> index;
 
 public:
-    void add(const Order& o);
-    [[nodiscard]] OpResult cancel(int id);
+    [[nodiscard]] OpResult add(const Order& o);
+    [[nodiscard]] OpResult cancel(uint64_t id);
+    [[nodiscard]] OpResult reduce(uint64_t id, uint32_t qty);
     void printBids() const;
     void printAsks() const;
     std::optional<int64_t> best_bid() const;

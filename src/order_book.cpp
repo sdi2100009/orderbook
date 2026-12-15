@@ -9,12 +9,11 @@ namespace ob {
 
 int version() { return 1; } 
 
-void OrderBook::add(const Order& o){
-    if(index.count(o.id) == 1 || o.qty == 0 || o.price <= 0) {
-        std::cout << "Your command was not added"; 
-        return;
-    }
-    
+OpResult OrderBook::add(const Order& o){    
+    if (o.qty == 0) [[unlikely]]{ return OpResult::InvalidQty; }
+    if (o.price <= 0) [[unlikely]]{ return OpResult::InvalidPrice; }
+    if (index.contains(o.id)) [[unlikely]] {return OpResult::DuplicateId;}
+
     switch(o.side){
         case Side::Buy : {
             if (asks.empty()){                
@@ -33,7 +32,7 @@ void OrderBook::add(const Order& o){
                 loc.ask_it = ask_it; 
 
                 index[o.id] = loc;
-                return; 
+                return OpResult::Ok; 
             }
 
 
@@ -58,7 +57,7 @@ void OrderBook::add(const Order& o){
                     loc.list_it = list_it;
                     index[o.id] = loc;
 
-                    return;
+                    return OpResult::Ok;
                 }
                 
                 std::list<RestingOrder>& RestingOrderList = first_ask->second; 
@@ -127,7 +126,8 @@ void OrderBook::add(const Order& o){
 
                     index[o.id] = loc;
 
-                    return;
+                    return OpResult::Ok;
+                    
                 }
 
                 std::list<RestingOrder>& RestingOrderList = best_bid_it->second;
@@ -172,10 +172,10 @@ void OrderBook::add(const Order& o){
             break;
         }
     }
+    return OpResult::Ok;
 }
 
-
-OpResult OrderBook::cancel(int id){
+OpResult OrderBook::cancel(uint64_t id){
     auto it = index.find(id);
     if (it == index.end()) return OpResult::UnknownId;
 
@@ -208,6 +208,45 @@ OpResult OrderBook::cancel(int id){
     return OpResult::Ok;
 }
 
+OpResult OrderBook::reduce(uint64_t id, uint32_t qty){
+    // find id in index -> go to loc.list_it = [id,qty] and list_it.qty -= qty;
+    auto it = index.find(id);
+
+    // Edge Cases
+    if(qty <= 0) [[unlikely]] {return OpResult::InvalidQty;}
+    if(it == index.end()) [[unlikely]] {return OpResult::UnknownId;}
+    
+    auto& loc = it->second;
+    auto& list_it = loc.list_it;
+
+
+    if(qty > list_it->qty) [[unlikely]] {return OpResult::InvalidQty;}
+    if(qty == list_it->qty) [[unlikely]] {  
+        switch (loc.side){
+            case Side::Buy: {
+                auto& Rlist = (loc.bid_it)->second;
+                Rlist.erase(list_it);
+                if (Rlist.empty())
+                    bids.erase(loc.bid_it);
+                break;
+            }
+            case Side::Sell: {
+                auto& Rlist = (loc.ask_it)->second;
+                Rlist.erase(list_it); 
+                if (Rlist.empty())
+                    asks.erase(loc.ask_it);
+                break;
+            }
+        }
+
+        index.erase(it);
+        return OpResult::Ok;
+    }
+
+    // if qty < list_it->qty 
+    list_it->qty -= qty;
+    return OpResult::Ok;
+}
 
 void OrderBook::printBids() const{
         std::cout << "\n--- BIDS ---\n";
@@ -231,8 +270,6 @@ void OrderBook::printAsks() const{
     } 
     std::cout << "\n";
 }
-
-
     
 std::optional<int64_t> OrderBook::best_bid() const{
     // bids = [price, list]
