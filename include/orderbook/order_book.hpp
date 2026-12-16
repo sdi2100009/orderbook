@@ -61,13 +61,13 @@ public:
     [[nodiscard]] OpResult add(const Order& o);
     [[nodiscard]] OpResult cancel(uint64_t id);
     [[nodiscard]] OpResult reduce(uint64_t id, uint32_t qty);
+    [[nodiscard]] OpResult replace(uint64_t old_id, uint64_t new_id, uint32_t price, uint32_t qty);
     void printBids() const;
     void printAsks() const;
     std::optional<int64_t> best_bid() const;
     std::optional<int64_t> best_ask() const;
     uint64_t level_qty(Side side, int64_t price) const;
     std::optional<uint64_t> front_id(Side side, int64_t price) const;
-
 };
 
 }

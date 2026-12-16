@@ -410,6 +410,182 @@ int main() {
         assert(!book.best_ask());
     }
 
+    // ================= REPLACE =================
+    // replace(old_id, new_id, price, qty) = cancel + νέα εντολή, ίδιο side.
+    // Χάνει ΠΑΝΤΑ την προτεραιότητα, ακόμα και με ίδια τιμή και μικρότερο qty.
+
+    // RP1. Ίδια τιμή, μικρότερο qty -> πάει στο τέλος
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 5, Side::Sell});
+        auto r = book.replace(1, 3, 105, 4);
+        assert(r == OpResult::Ok);
+        assert(book.front_id(Side::Sell, 105) == 2u);
+        assert(book.level_qty(Side::Sell, 105) == 9);
+    }
+
+    // RP2. Ίδια τιμή, ίδιο qty -> πάλι στο τέλος
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        book.add({2, 105, 5, Side::Buy});
+        auto r = book.replace(1, 3, 105, 10);
+        assert(r == OpResult::Ok);
+        assert(book.front_id(Side::Buy, 105) == 2u);
+        assert(book.level_qty(Side::Buy, 105) == 15);
+    }
+
+    // RP3. Από τη μέση, μεγαλύτερο qty -> η σειρά γίνεται 1, 3, 4
+    {
+        OrderBook book;
+        book.add({1, 105, 5, Side::Sell});
+        book.add({2, 105, 5, Side::Sell});
+        book.add({3, 105, 5, Side::Sell});
+        auto r = book.replace(2, 4, 105, 8);
+        assert(r == OpResult::Ok);
+        assert(book.level_qty(Side::Sell, 105) == 18);
+        assert(book.front_id(Side::Sell, 105) == 1u);
+        book.add({5, 105, 5, Side::Buy});        // τρώει την 1
+        assert(book.front_id(Side::Sell, 105) == 3u);
+        book.add({6, 105, 5, Side::Buy});        // τρώει την 3
+        assert(book.front_id(Side::Sell, 105) == 4u);
+        assert(book.level_qty(Side::Sell, 105) == 8);
+    }
+
+    // RP4. Αλλαγή τιμής σε υπάρχον level -> στο τέλος του, το παλιό level φεύγει
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        book.add({2, 104, 5, Side::Buy});
+        auto r = book.replace(1, 3, 104, 7);
+        assert(r == OpResult::Ok);
+        assert(book.best_bid() == 104);
+        assert(book.level_qty(Side::Buy, 105) == 0);
+        assert(book.level_qty(Side::Buy, 104) == 12);
+        assert(book.front_id(Side::Buy, 104) == 2u);
+    }
+
+    // RP5. Μόνη εντολή, ίδια τιμή -> το level σβήνεται και ξαναφτιάχνεται
+    //      (με ASan πιάνει χρήση του παλιού iterator)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        auto r = book.replace(1, 2, 105, 5);
+        assert(r == OpResult::Ok);
+        assert(book.best_ask() == 105);
+        assert(book.front_id(Side::Sell, 105) == 2u);
+        assert(book.level_qty(Side::Sell, 105) == 5);
+    }
+
+    // RP6. Το side διατηρείται, η άλλη πλευρά δεν αλλάζει
+    {
+        OrderBook book;
+        book.add({1, 99, 10, Side::Buy});
+        book.add({2, 101, 10, Side::Sell});
+        auto r = book.replace(2, 3, 102, 4);
+        assert(r == OpResult::Ok);
+        assert(book.best_ask() == 102);
+        assert(book.level_qty(Side::Sell, 102) == 4);
+        assert(book.best_bid() == 99);
+        assert(book.level_qty(Side::Buy, 99) == 10);
+    }
+
+    // RP7. Index: το παλιό id έφυγε, το νέο δουλεύει
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.replace(1, 2, 106, 10);
+        auto r_old = book.cancel(1);
+        assert(r == OpResult::Ok);
+        assert(r_old == OpResult::UnknownId);
+        assert(book.level_qty(Side::Buy, 106) == 10);
+        auto r_new = book.cancel(2);
+        assert(r_new == OpResult::Ok);
+        assert(!book.best_bid());
+    }
+
+    // RP8. Αλυσίδα 1 -> 2 -> 3
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r1 = book.replace(1, 2, 106, 20);
+        auto r2 = book.replace(2, 3, 104, 30);
+        assert(r1 == OpResult::Ok);
+        assert(r2 == OpResult::Ok);
+        assert(book.best_bid() == 104);
+        assert(book.front_id(Side::Buy, 104) == 3u);
+        assert(book.level_qty(Side::Buy, 104) == 30);
+    }
+
+    // RP9. Άγνωστο old_id -> UnknownId, δεν μπαίνει νέα εντολή
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.replace(42, 3, 106, 5);
+        assert(r == OpResult::UnknownId);
+        assert(book.best_bid() == 105);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // RP10. Το new_id υπάρχει ήδη -> DuplicateId, η παλιά ΔΕΝ χάνεται
+    //       (πρώτα οι έλεγχοι, μετά το cancel)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        book.add({2, 105, 5, Side::Buy});
+        auto r = book.replace(1, 2, 106, 5);
+        assert(r == OpResult::DuplicateId);
+        assert(book.best_bid() == 105);
+        assert(book.front_id(Side::Buy, 105) == 1u);
+        assert(book.level_qty(Side::Buy, 105) == 15);
+    }
+
+    // RP11. qty == 0 -> InvalidQty, η παλιά ΔΕΝ χάνεται
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.replace(1, 2, 106, 0);
+        assert(r == OpResult::InvalidQty);
+        assert(book.best_bid() == 105);
+        assert(book.front_id(Side::Buy, 105) == 1u);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // RP12. new_id == old_id -> DuplicateId (σύμβαση: το replace θέλει νέο id)
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Buy});
+        auto r = book.replace(1, 1, 106, 5);
+        assert(r == OpResult::DuplicateId);
+        assert(book.best_bid() == 105);
+        assert(book.level_qty(Side::Buy, 105) == 10);
+    }
+
+    // RP13. Μετά από partial fill -> ισχύει το νέο qty, όχι το υπόλοιπο
+    {
+        OrderBook book;
+        book.add({1, 105, 10, Side::Sell});
+        book.add({2, 105, 4, Side::Buy});        // μένουν 6 στην 1
+        auto r = book.replace(1, 3, 105, 8);
+        assert(r == OpResult::Ok);
+        assert(book.front_id(Side::Sell, 105) == 3u);
+        assert(book.level_qty(Side::Sell, 105) == 8);
+    }
+
+    // RP14. Η νέα τιμή περνάει το spread -> γίνεται matching, μένει το υπόλοιπο
+    //       (μόνο για matching engine, όχι για ITCH replay)
+    {
+        OrderBook book;
+        book.add({1, 99, 10, Side::Buy});
+        book.add({2, 101, 6, Side::Sell});
+        auto r = book.replace(1, 3, 101, 10);
+        assert(r == OpResult::Ok);
+        assert(!book.best_ask());
+        assert(book.best_bid() == 101);
+        assert(book.front_id(Side::Buy, 101) == 3u);
+        assert(book.level_qty(Side::Buy, 101) == 4);
+    }
 
     std::cout << "ALL TESTS PASSED\n";
     return 0;

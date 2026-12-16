@@ -248,6 +248,67 @@ OpResult OrderBook::reduce(uint64_t id, uint32_t qty){
     return OpResult::Ok;
 }
 
+OpResult OrderBook::replace(uint64_t old_id, uint64_t new_id, int64_t price, uint32_t qty){
+    // find id in index -> go to loc.list_it = [id,qty] => Rlist.erase(list_it) + construct order with new_id, price,qty => add(order);
+    auto it = index.find(old_id);
+
+    // Edge Cases
+    if(qty == 0) [[unlikely]] {return OpResult::InvalidQty;}
+    if(it == index.end()) [[unlikely]] {return OpResult::UnknownId;}
+    if(index.contains(new_id)) [[unlikely]] {return OpResult::DuplicateId;}
+    if(price == 0) [[unlikely]] {return OpResult::InvalidPrice;}
+
+    auto& loc = it->second;
+    auto& list_it = loc.list_it;
+
+    switch (loc.side){
+        case Side::Buy: {
+            // Erase Old Order from list, bids (if needed)
+            auto& Rlist = (loc.bid_it)->second; //
+            Rlist.erase(list_it);
+            if (Rlist.empty())
+                bids.erase(loc.bid_it);  //
+            
+            // Construct New Order
+            Order o; 
+            o.id = new_id;
+            o.price = price;
+            o.qty  = qty;
+            o.side = Side::Buy;
+            
+            // We erase old_id from the INDEX_HASH_MAP, before we add a new node. If we did the reverse, then in case of rehashing it would not be the correct iterator for the node with the old_id.
+            index.erase(it);
+
+            // Add New Order 
+            add(o);
+            break;
+        }
+        case Side::Sell: {
+            // Erase Old Order from list, asks (if needed)
+            auto& Rlist = (loc.ask_it)->second; //
+            Rlist.erase(list_it);
+            if (Rlist.empty())
+                asks.erase(loc.ask_it);  //
+            
+            // Construct New Order
+            Order o; 
+            o.id = new_id;
+            o.price = price;
+            o.qty  = qty;
+            o.side = Side::Sell;
+            
+            // We erase old_id from the INDEX_HASH_MAP, before we add a new node. If we did the reverse, then in case of rehashing it would not be the correct iterator for the node with the old_id.
+            index.erase(it);
+
+            // Add New Order 
+            add(o);
+            break;  
+        }
+    }
+
+    return OpResult::Ok;
+}
+
 void OrderBook::printBids() const{
         std::cout << "\n--- BIDS ---\n";
         for (const auto& [price, orderList] : bids) {
